@@ -9,6 +9,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
+    const numericAmount = parseFloat(amount);
+    if (isNaN(numericAmount) || numericAmount <= 0) {
+      return NextResponse.json({ error: "Invalid amount" }, { status: 400 });
+    }
+    if (numericAmount < 50) {
+      return NextResponse.json({ error: "Minimum tip amount is ₦50" }, { status: 400 });
+    }
+
     const creator = await prisma.user.findUnique({
       where: { slug: creatorSlug },
     });
@@ -17,13 +25,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Creator not found" }, { status: 404 });
     }
 
-    // Generate a unique transaction reference
-    const tx_ref = `tip-${creatorSlug}-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+    // Generate a cryptographically secure unique transaction reference
+    const tx_ref = `tip-${creatorSlug}-${crypto.randomUUID()}`;
 
     // Create a pending tip in the database
     await prisma.tip.create({
       data: {
-        amount: parseFloat(amount),
+        amount: numericAmount,
         name: name || null,
         email,
         message: message || null,
@@ -33,10 +41,9 @@ export async function POST(req: Request) {
       },
     });
 
-    // We use Flutterwave Standard (v3)
     const payload = {
       tx_ref,
-      amount,
+      amount: numericAmount,
       currency: "NGN",
       redirect_url: `${process.env.NEXTAUTH_URL}/tip/${creatorSlug}/success`,
       customer: {
@@ -60,7 +67,7 @@ export async function POST(req: Request) {
 
     const data = await response.json();
 
-    if (data.status === "success") {
+    if (data.status === "success" && data.data?.link) {
       return NextResponse.json({ checkoutUrl: data.data.link });
     } else {
       console.error("Flutterwave initialization failed:", data);

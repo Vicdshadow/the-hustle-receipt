@@ -20,7 +20,7 @@ export async function POST(req: Request) {
 
     const verificationData = await response.json();
 
-    if (verificationData.status !== "success") {
+    if (verificationData.status !== "success" || !verificationData.data) {
       return NextResponse.json({ error: "Transaction verification failed" }, { status: 400 });
     }
 
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid transaction details" }, { status: 400 });
     }
 
+    // Fetch local record for pre-claim checks
     const tip = await prisma.tip.findUnique({
       where: { tx_ref },
     });
@@ -43,23 +44,26 @@ export async function POST(req: Request) {
     }
 
     if (tip.status === "successful") {
-      // Idempotency: prevent double crediting
       return NextResponse.json({ success: true, message: "Already verified" });
     }
 
-    // Verify amount matches what we expected
-    if (tip.amount !== amount) {
+    // Normalize both sides to numbers before comparing
+    if (Number(amount) !== tip.amount) {
       return NextResponse.json({ error: "Amount mismatch" }, { status: 400 });
     }
 
-    // Update the tip to successful
-    await prisma.tip.update({
-      where: { tx_ref },
+    // Atomic claim: only succeeds if tip is still pending (prevents race conditions)
+    const result = await prisma.tip.updateMany({
+      where: { tx_ref, status: "pending" },
       data: {
         status: "successful",
         flw_id: id.toString(),
       },
     });
+
+    if (result.count === 0) {
+      return NextResponse.json({ success: true, message: "Already verified" });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {
